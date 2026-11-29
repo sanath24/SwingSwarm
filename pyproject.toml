@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "swing-swarm"
+version = "0.1.0"
+description = "Local human-reviewed swing trading research and journaling prototype"
+requires-python = ">=3.11"
+dependencies = [
+  "streamlit>=1.38",
+  "pandas>=2.2",
+  "pydantic>=2.8",
+  "pydantic-settings>=2.4",
+  "python-dotenv>=1.0",
+  "langchain-core>=0.3",
+  "langchain-openai>=0.2",
+  "langchain-anthropic>=0.2",
+  "langchain-google-genai>=2.0",
+  "langgraph>=0.2",
+  "alpaca-py>=0.32",
+  "APScheduler>=3.10,<4",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.0",
+  "pytest-cov>=5.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--cov=swing_swarm --cov-branch --cov-report=term-missing --cov-fail-under=90"
+
+[tool.coverage.run]
+branch = true
+source = ["swing_swarm"]
+
+[tool.setuptools.packages.find]
+include = ["swing_swarm*"]
