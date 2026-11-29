@@ -35,10 +35,11 @@ def test_stock_snapshot_returns_empty_for_no_bars(monkeypatch):
     assert stock_snapshot(["AAPL"], cfg).empty
 
 
-@pytest.mark.parametrize("count", [0, 59])
+@pytest.mark.parametrize("count", [0, 20])
 def test_stock_snapshot_skips_symbols_with_fewer_than_21_bars(monkeypatch, count):
     index = pd.MultiIndex.from_product([["AAPL"], pd.date_range("2026-01-01", periods=count, tz="UTC")])
-    bars = pd.DataFrame({"close": range(100, 100 + count), "volume": [1000] * count}, index=index)
+    bars = pd.DataFrame({"close": range(100, 100 + count), "high": range(101, 101 + count),
+                         "volume": [1000] * count}, index=index)
     client = SimpleNamespace(get_stock_bars=lambda request: SimpleNamespace(df=bars))
     alpaca_modules(monkeypatch, client)
     cfg = Settings(_env_file=None, alpaca_api_key="key", alpaca_secret_key="secret")
@@ -67,6 +68,20 @@ def test_stock_snapshot_calculates_latest_summary(monkeypatch):
     assert result.iloc[0]["screen_pass"]
     assert requests and requests[0]["symbol_or_symbols"] == ["AAPL"]
     assert requests[0]["feed"] == "iex"
+
+
+def test_stock_snapshot_returns_lower_quality_fallback_when_screen_has_no_qualified_setups(monkeypatch):
+    count = 25
+    index = pd.MultiIndex.from_product([["XYZ"], pd.date_range("2026-01-01", periods=count, tz="UTC")])
+    bars = pd.DataFrame({"close": range(100, 100 + count), "high": range(101, 101 + count),
+                         "volume": [1000] * count}, index=index)
+    client = SimpleNamespace(get_stock_bars=lambda request: SimpleNamespace(df=bars))
+    alpaca_modules(monkeypatch, client)
+    cfg = Settings(_env_file=None, alpaca_api_key="key", alpaca_secret_key="secret")
+    result = stock_snapshot(["XYZ"], cfg)
+    assert len(result) == 1
+    assert result.iloc[0]["screen_status"] == "riskier fallback"
+    assert "less than 50 days" in result.iloc[0]["screen_reasons"]
 
 
 def test_universe_excludes_etfs_otc_and_nontradable_then_rotates_sample():
@@ -99,3 +114,5 @@ def test_technical_screen_prioritizes_liquid_uptrend_and_rejects_weak_setups():
     assert result.iloc[0]["symbol"] == "GOOD"
     assert result.iloc[0]["screen_pass"]
     assert not result.iloc[1]["screen_pass"]
+    assert result.iloc[1]["screen_status"] == "riskier fallback"
+    assert "volume below" in result.iloc[1]["screen_reasons"]

@@ -67,7 +67,30 @@ def screen_technical_setups(frame: pd.DataFrame) -> pd.DataFrame:
     )
     result["screen_score"] = (result["change_20d_pct"] + 0.35 * result["change_50d_pct"] -
                               0.25 * result["volatility_20d_pct"])
-    return result.sort_values(["screen_pass", "screen_score"], ascending=[False, False]).reset_index(drop=True)
+    result["screen_score"] = result["screen_score"].fillna(-1_000_000)
+    result["screen_reasons"] = result.apply(_screen_reasons, axis=1)
+    result["screen_status"] = result["screen_pass"].map({True: "qualified", False: "riskier fallback"})
+    result = result.sort_values(["screen_pass", "screen_score"], ascending=[False, False]).reset_index(drop=True)
+    result["screen_rank"] = range(1, len(result) + 1)
+    return result
+
+
+def _screen_reasons(row) -> str:
+    reasons = []
+    checks = [
+        (row["price"] >= 5.0, "price below $5 floor"),
+        (row["avg_dollar_volume_20d"] >= 5_000_000, "average dollar volume below $5M"),
+        (pd.notna(row["sma_50"]), "less than 50 days of price history"),
+        (row["price"] > row["sma_20"], "price at or below 20-day average"),
+        (row["sma_20"] >= row["sma_50"], "20-day average below 50-day average"),
+        (row["sma_50"] > row["sma_50_10d_ago"], "50-day average not rising"),
+        (0 < row["change_20d_pct"] <= 20, "20-day momentum outside preferred range"),
+        (row["distance_from_20d_high_pct"] >= -8, "more than 8% below 20-day high"),
+    ]
+    for passed, reason in checks:
+        if not passed:
+            reasons.append(reason)
+    return "; ".join(reasons) if reasons else "meets preferred screen"
 
 
 def stock_snapshot(symbols: list[str] | None = None, settings: Settings | None = None) -> pd.DataFrame:
@@ -92,19 +115,20 @@ def stock_snapshot(symbols: list[str] | None = None, settings: Settings | None =
     frames = []
     for symbol, frame in bars.groupby(level=0):
         frame = frame.droplevel(0).sort_index()
-        if len(frame) < 60:
+        if len(frame) < 21:
             continue
         close = frame.close.astype(float)
         volume = frame.volume.astype(float)
         latest = frame.iloc[-1]
         returns = close.pct_change().dropna().tail(20)
         price = float(latest.close)
-        sma_20, sma_50 = float(close.tail(20).mean()), float(close.tail(50).mean())
+        sma_20 = float(close.tail(20).mean())
+        sma_50 = float(close.tail(50).mean()) if len(close) >= 50 else float("nan")
         frames.append({"symbol": symbol, "price": price,
                        "change_20d_pct": float((price / close.iloc[-21] - 1) * 100),
-                       "change_50d_pct": float((price / close.iloc[-51] - 1) * 100),
+                       "change_50d_pct": float((price / close.iloc[-51] - 1) * 100) if len(close) >= 51 else float("nan"),
                        "sma_20": sma_20, "sma_50": sma_50,
-                       "sma_50_10d_ago": float(close.iloc[-60:-10].mean()),
+                       "sma_50_10d_ago": float(close.iloc[-60:-10].mean()) if len(close) >= 60 else float("nan"),
                        "avg_volume_20d": int(volume.tail(20).mean()),
                        "avg_dollar_volume_20d": float((close.tail(20) * volume.tail(20)).mean()),
                        "volatility_20d_pct": float(returns.std() * (20 ** 0.5) * 100),
@@ -113,4 +137,4 @@ def stock_snapshot(symbols: list[str] | None = None, settings: Settings | None =
     if not frames:
         return pd.DataFrame()
     result = screen_technical_setups(pd.DataFrame(frames))
-    return result[result["screen_pass"]].head(12).reset_index(drop=True)
+    return result.head(12).reset_index(drop=True)

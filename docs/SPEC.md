@@ -21,7 +21,7 @@ Build a local, human-reviewed weekly research service for U.S. stock swing trade
 
 1. On Sunday, use the configured local scheduler to load the current risk cap, option approval setting, agent model selections, and automatically cataloged model prices.
 2. Load Alpaca's active tradable U.S. exchange-listed universe, filter OTC and likely non-common instruments using exchange/name heuristics, rotate through up to 250 symbols each ISO week, and fetch their recent daily bars.
-3. Apply the deterministic liquidity and trend-continuation screen. Share only the top 12 passing setups with the analyst; abstain when none pass.
+3. Apply the deterministic liquidity and trend-continuation ranking. Share up to 12 candidates with the analyst. When usable market data exists, the analyst must select one: prefer a passing setup; if none pass, choose the highest-ranked fallback, label it as higher risk, and list failed criteria. The workflow only reports no candidate when usable market data is unavailable.
 4. Ask a configured analyst model for a research draft, then ask a configured critic model to inspect it for missing evidence, risk, option permissions, and costs.
 5. Save draft, critique, and available token/latency/cost telemetry in a local SQLite database.
 6. Store the analyst and critic prompts, responses, model identities, token counts, latency, and public pricing-catalog provenance as inspectable per-run transcripts/telemetry.
@@ -45,9 +45,9 @@ Build a local, human-reviewed weekly research service for U.S. stock swing trade
 - No Fidelity broker connection, order placement, margin, uncovered options, or short stock is in scope for the initial prototype. Alpaca's authenticated read-only asset listing is used to discover the research universe.
 - The only candidate option strategies in the initial allowlist are long calls, long puts, and defined-risk debit spreads, subject to explicitly configured account approval.
 - Current prototype does **not** fetch option chains, validate contract liquidity/quotes, or create a verified Fidelity order ticket. Until those capabilities exist, it is not an options recommendation or order-instruction system.
-- The scanner rotates through up to 250 stocks per ISO week from Alpaca's active/tradable NYSE, NASDAQ, and AMEX universe. It excludes likely funds/ETFs and other non-common instruments by listing metadata/name filters. It requires $5 minimum price, $5M average daily dollar volume, price above 20/50-day averages, a rising 50-day average, 0–20% 20-day return, and price within 8% of the 20-day high. The screen ranks momentum tempered by volatility and provides the analyst at most 12 candidates.
+- The scanner rotates through up to 250 stocks per ISO week from Alpaca's active/tradable NYSE, NASDAQ, and AMEX universe. It heuristically filters likely funds/ETFs and other non-common instruments by listing metadata/name. Preferred setups meet $5 minimum price, $5M average daily dollar volume, price above 20/50-day averages, a rising 50-day average, 0–20% 20-day return, and price within 8% of the 20-day high. It ranks momentum tempered by volatility and provides the analyst at most 12 candidates. If no setup passes, the analyst must nominate the top-ranked fallback and explain its failed criteria. The candidate remains a research pick even when the critic marks it not trade-ready.
 - Screening uses price and volume, not fundamentals or valuation. It may surface a widely followed stock when its setup qualifies and cannot determine whether the stock is fairly priced.
-- The system must abstain when required data or risk inputs are missing rather than fabricate a trade.
+- The system must not fabricate market data or a ticker. When no usable bars are available, it reports the scan failure rather than making up a candidate. When bars exist, it must nominate a research candidate, but still must not exceed the user-set planned-loss cap or relax option-approval controls.
 - Fidelity approval and the exact order ticket must be checked by the user before any transaction.
 
 ## Performance and operating metrics

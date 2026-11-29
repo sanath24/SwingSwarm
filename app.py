@@ -143,7 +143,7 @@ elif page == "Weekly research":
     risk_cap = float(store.get_setting("risk_cap", cfg.default_risk_cap))
     approval = store.get_setting("option_approval", cfg.option_approval)
     st.write(f"Risk cap: **${risk_cap:,.2f}** · Options approval configured: **{approval}**")
-    st.write("The scanner rotates through active, tradable NYSE, NASDAQ, and AMEX common stocks and ranks liquid trend-continuation setups. You do not need to maintain a ticker watchlist. Verify option approval in Fidelity before considering any options idea.")
+    st.write("The scanner rotates through active, tradable NYSE, NASDAQ, and AMEX stocks and ranks trend-continuation setups. The analyst must name one candidate when usable market data exists; if no setup passes the preferred screen, it selects the highest-ranked fallback and labels the failed criteria. You do not need to maintain a ticker watchlist. Verify option approval in Fidelity before considering any options idea.")
     if st.button("Run weekly scan and analysis", type="primary"):
         with st.spinner("Loading Alpaca bars and asking the configured model..."):
             try:
