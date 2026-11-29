@@ -44,7 +44,8 @@ class Store:
               id INTEGER PRIMARY KEY, created_at TEXT NOT NULL, run_id INTEGER,
               agent TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL,
               input_tokens INTEGER, output_tokens INTEGER, latency_ms REAL,
-              estimated_cost REAL, skill_usage TEXT NOT NULL DEFAULT '[]'
+              estimated_cost REAL, skill_usage TEXT NOT NULL DEFAULT '[]',
+              pricing_source TEXT, pricing_updated_at TEXT, pricing_stale INTEGER
             );
             CREATE TABLE IF NOT EXISTS run_feedback (
               id INTEGER PRIMARY KEY, run_id INTEGER NOT NULL UNIQUE, rating TEXT NOT NULL,
@@ -61,6 +62,13 @@ class Store:
             columns = {row["name"] for row in con.execute("PRAGMA table_info(runs)")}
             if "transcript" not in columns:
                 con.execute("ALTER TABLE runs ADD COLUMN transcript TEXT NOT NULL DEFAULT '[]'")
+            telemetry_columns = {row["name"] for row in con.execute("PRAGMA table_info(telemetry)")}
+            if "pricing_source" not in telemetry_columns:
+                con.execute("ALTER TABLE telemetry ADD COLUMN pricing_source TEXT")
+            if "pricing_updated_at" not in telemetry_columns:
+                con.execute("ALTER TABLE telemetry ADD COLUMN pricing_updated_at TEXT")
+            if "pricing_stale" not in telemetry_columns:
+                con.execute("ALTER TABLE telemetry ADD COLUMN pricing_stale INTEGER")
 
     def get_setting(self, key: str, default: Any = None):
         with self.connect() as con:
@@ -141,7 +149,7 @@ class Store:
                 raise ValueError(f"No improvement proposal with id {proposal_id}")
 
     def add_telemetry(self, **item):
-        fields = ["created_at", "run_id", "agent", "provider", "model", "input_tokens", "output_tokens", "latency_ms", "estimated_cost", "skill_usage"]
+        fields = ["created_at", "run_id", "agent", "provider", "model", "input_tokens", "output_tokens", "latency_ms", "estimated_cost", "skill_usage", "pricing_source", "pricing_updated_at", "pricing_stale"]
         item.setdefault("created_at", datetime.now(timezone.utc).isoformat())
         item["skill_usage"] = json.dumps(item.get("skill_usage", []))
         with self.connect() as con:

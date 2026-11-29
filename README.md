@@ -17,7 +17,8 @@ Run the offline unit suite from this folder with `python -m pytest`. It mocks pr
 
 - `swing_swarm.models`: provider-neutral LangChain chat model factory (OpenAI, Anthropic, Google Gemini); the UI stores separate provider/model assignments for analyst, critic, and retrospective. API keys remain in environment variables.
 - `swing_swarm.workflow`: LangGraph weekly workflow with scan, analysis, and critique stages. Model output is a research draft, never an order.
-- `swing_swarm.market_data`: Alpaca historical stock bars for the configured watchlist.
+- `swing_swarm.market_data`: rotating Alpaca universe scan and a deterministic liquidity/trend-continuation screen; no manually maintained watchlist.
+- `swing_swarm.pricing`: daily refreshed public model-price catalog lookup with a local cache and explicit unknown/stale status.
 - `swing_swarm.risk`: deterministic maximum-loss and position-size checks for shares, long options, and debit spreads.
 - `swing_swarm.store`: local SQLite settings, journal, runs, and telemetry.
 - `swing_swarm.metrics`: realized weekly P/L net of costs entered by the user, return on deployed capital, and agent cost/usage metrics.
@@ -31,8 +32,14 @@ The initial option allowlist is long calls, long puts, and defined-risk debit sp
 
 ## Model providers
 
-Choose each agent's provider and model in Settings, and keep only the corresponding API keys in `.env`. The Run transcripts & feedback page shows each agent's prompt, response, and usage. Mark each run acceptable or needing improvement; the dashboard reports correction rate (lower is better) and review coverage. The Settings page has a live connection smoke test for each role. Calls incur provider charges. Enter current provider rates on Settings for estimated cost telemetry; exact spend may require checking the provider dashboard.
+Choose each agent's provider and model in Settings, and keep only the corresponding API keys in `.env`. The app looks up standard list prices for the selected models from the LiteLLM community model catalog, refreshes the catalog daily, and caches it locally. Agent cost is an estimate: provider discounts, cached tokens, tiered rates, and invoice adjustments may differ. Unknown models are displayed as unpriced; the user never enters token rates. The Run transcripts & feedback page shows each agent's prompt, response, and usage. Mark each run acceptable or needing improvement; the dashboard reports correction rate (lower is better) and review coverage. The Settings page has a live connection smoke test for each role.
+
+## Stock screening approach
+
+The weekly scan loads Alpaca's active, tradable U.S. equity assets on NYSE, NASDAQ, and AMEX, uses exchange and security-name heuristics to filter OTC and likely ETF/fund, warrant, and preferred instruments, then rotates through a sample of up to 250 symbols each ISO week. From the available IEX daily bars it keeps liquid setups with a $5 minimum share price and $5M average daily dollar volume, price above 20- and 50-day averages, a rising 50-day average, positive but no more than 20% 20-day momentum, and price within 8% of its 20-day high. It ranks passing setups using recent momentum and volatility and gives the analyst the top 12.
+
+This is a technical trend-continuation screen. It does not rank by popularity or use a fixed list of famous technology stocks, but it also does not assess company valuation or establish that a stock is mispriced. Data availability depends on the Alpaca feed and subscription. The scan is a rotating sample, not every U.S. listing in a single run.
 
 ## Current limits
 
-This is a starting codebase, not a validated trading strategy. Alpaca data availability varies by account and subscription. The scan uses a configurable watchlist and simple price/volume summaries; it does not claim to scan every listed U.S. stock. Validate data freshness and any proposed trade manually. Review and test it with your chosen data/model subscriptions before relying on the scheduled run.
+This is a starting codebase, not a validated trading strategy. Alpaca data availability varies by account and subscription. The scan uses a rotating sample of a broad eligible universe and price/volume signals; it does not scan every listed U.S. stock every week or estimate fair value. Validate data freshness and any proposed trade manually. Review and test it with your chosen data/model subscriptions before relying on the scheduled run.

@@ -18,11 +18,6 @@ class Settings(BaseSettings):
     db_path: Path = Path("swing_swarm.sqlite3")
     default_risk_cap: float = Field(default=25.0, gt=0)
     option_approval: Literal["none", "covered_calls", "long_options", "defined_risk_spreads"] = "none"
-    watchlist: str = "SPY,QQQ,IWM,AAPL,MSFT,NVDA,AMZN,META,GOOGL,TSLA"
-
-    @property
-    def symbols(self) -> list[str]:
-        return [item.strip().upper() for item in self.watchlist.split(",") if item.strip()]
 
 
 @lru_cache

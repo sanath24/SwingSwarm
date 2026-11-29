@@ -30,10 +30,15 @@ def trade_metrics(trades: list[dict]) -> dict[str, float | int]:
 
 
 def telemetry_metrics(rows: list[dict]) -> dict[str, float | int | None]:
-    costs = [float(x["estimated_cost"]) for x in rows if x.get("estimated_cost") is not None]
+    costs = [float(x["estimated_cost"]) for x in rows
+             if x.get("estimated_cost") is not None and x.get("pricing_source")]
     inp = [int(x["input_tokens"]) for x in rows if x.get("input_tokens") is not None]
     out = [int(x["output_tokens"]) for x in rows if x.get("output_tokens") is not None]
-    return {"agent_calls": len(rows), "estimated_model_cost": sum(costs) if costs else None,
+    unpriced = len(rows) - len(costs)
+    total_cost = sum(costs) if rows and not unpriced else None
+    return {"agent_calls": len(rows), "estimated_model_cost": total_cost,
+            "known_cost_subtotal": sum(costs) if costs else None, "unpriced_calls": unpriced,
+            "stale_pricing_calls": sum(bool(x.get("pricing_stale")) for x in rows),
             "input_tokens": sum(inp), "output_tokens": sum(out),
             "average_latency_ms": sum(float(x["latency_ms"]) for x in rows if x.get("latency_ms") is not None) / max(1, sum(x.get("latency_ms") is not None for x in rows))}
 

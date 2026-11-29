@@ -29,13 +29,18 @@ def test_trade_metrics_empty_and_zero_deployed():
 def test_telemetry_reports_unknown_cost_and_aggregates_known_values():
     assert telemetry_metrics([])["estimated_model_cost"] is None
     result = telemetry_metrics([
-        {"estimated_cost": 0.01, "input_tokens": 10, "output_tokens": 5, "latency_ms": 100},
+        {"estimated_cost": 0.01, "pricing_source": "catalog", "input_tokens": 10, "output_tokens": 5, "latency_ms": 100, "pricing_stale": True},
         {"estimated_cost": None, "input_tokens": 2, "output_tokens": 3, "latency_ms": 300},
     ])
-    assert result["estimated_model_cost"] == 0.01
+    assert result["estimated_model_cost"] is None
+    assert result["known_cost_subtotal"] == 0.01
+    assert result["unpriced_calls"] == 1
+    assert result["stale_pricing_calls"] == 1
     assert result["input_tokens"] == 12
     assert result["output_tokens"] == 8
     assert result["average_latency_ms"] == 200
+    fully_priced = telemetry_metrics([{"estimated_cost": 0.01, "pricing_source": "catalog"}])
+    assert fully_priced["estimated_model_cost"] == 0.01
 
 
 def test_feedback_correction_rate_is_lower_when_fewer_runs_need_changes():

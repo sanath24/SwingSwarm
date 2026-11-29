@@ -23,7 +23,8 @@ def test_retrospective_returns_proposal_and_usage(monkeypatch):
         [{"result": "previous run", "transcript": [{"agent": "risk_critic"}],
           "feedback": {"rating": "needs_improvement", "category": "risk/sizing"}}],
         [{"agent": "analyst"}], cfg,
-        {"google_input_cost_per_million": 1, "google_output_cost_per_million": 2}, roles)
+        {"retrospective": {"known": True, "input_cost_per_million": 1,
+                           "output_cost_per_million": 2, "source": "catalog", "updated_at": "today"}}, roles)
     assert proposal == "reviewable diff"
     assert telemetry["agent"] == "retrospective"
     assert telemetry["estimated_cost"] == 0.00002

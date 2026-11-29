@@ -8,6 +8,7 @@ from apscheduler.schedulers.blocking import BlockingScheduler
 
 from .config import get_settings
 from .models import DEFAULT_ROLE_MODELS
+from .pricing import prices_for_roles
 from .store import Store
 from .workflow import run_weekly
 
@@ -18,13 +19,11 @@ def run_once():
     cfg = get_settings()
     store = Store(cfg.db_path)
     risk_cap = float(store.get_setting("risk_cap", cfg.default_risk_cap))
-    symbols = [s.strip().upper() for s in store.get_setting("watchlist", ",".join(cfg.symbols)).split(",") if s.strip()]
     approval = store.get_setting("option_approval", cfg.option_approval)
     model_config = store.get_setting("model_config", DEFAULT_ROLE_MODELS)
-    rates = {f"{vendor}_{side}_cost_per_million": float(store.get_setting(f"{vendor}_{side}_cost_per_million", 0))
-             for vendor in ["openai", "anthropic", "google"] for side in ["input", "output"]}
     try:
-        result = run_weekly(risk_cap, symbols, cfg, rates, approval, model_config)
+        result = run_weekly(risk_cap, settings=cfg, model_pricing=prices_for_roles(model_config),
+                            option_approval=approval, model_config=model_config)
         run_id = store.add_run("Draft\n" + result.get("candidate", "") + "\n\nCritique\n" + result.get("review", ""),
                                transcript=result.get("transcript", []))
         for item in result.get("telemetry", []):

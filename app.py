@@ -9,10 +9,18 @@ from swing_swarm.risk import option_position, option_strategy_allowed, share_pos
 from swing_swarm.store import Store
 from swing_swarm.workflow import run_weekly
 from swing_swarm.models import DEFAULT_ROLE_MODELS, model_identity
+from swing_swarm.pricing import prices_for_roles
 
 
 st.set_page_config(page_title="Swing Swarm", page_icon="📈", layout="wide")
 cfg = get_settings()
+
+
+@st.cache_data(ttl=24 * 60 * 60, show_spinner=False)
+def cached_model_prices(model_config):
+    return prices_for_roles(model_config)
+
+
 db_path = st.session_state.get("db_path", cfg.db_path)
 store = Store(db_path)
 st.title("Swing Swarm")
@@ -36,23 +44,10 @@ if page == "Settings":
         risk_cap = st.number_input("Maximum planned loss per trade (USD)", min_value=1.0, value=float(risk_default), step=5.0)
         approval = st.selectbox("Fidelity options approval", ["none", "covered_calls", "long_options", "defined_risk_spreads"],
                                 index=["none", "covered_calls", "long_options", "defined_risk_spreads"].index(approval_default))
-        symbols = st.text_input("Weekly watchlist", value=store.get_setting("watchlist", ",".join(cfg.symbols)))
-        price_fields = {}
-        for provider in ["openai", "anthropic", "google"]:
-            st.markdown(f"**{provider.title()} price per 1M tokens (USD)**")
-            price_fields[f"{provider}_input_cost_per_million"] = st.number_input(
-                f"{provider.title()} input", min_value=0.0,
-                value=float(store.get_setting(f"{provider}_input_cost_per_million", 0.0)), format="%.6f", key=f"{provider}_in_rate")
-            price_fields[f"{provider}_output_cost_per_million"] = st.number_input(
-                f"{provider.title()} output", min_value=0.0,
-                value=float(store.get_setting(f"{provider}_output_cost_per_million", 0.0)), format="%.6f", key=f"{provider}_out_rate")
         submitted = st.form_submit_button("Save settings")
         if submitted:
             store.set_setting("risk_cap", risk_cap)
             store.set_setting("option_approval", approval)
-            store.set_setting("watchlist", symbols)
-            for key, value in price_fields.items():
-                store.set_setting(key, value)
             st.success("Saved locally.")
     st.info("Leave option approval at none until you confirm your actual Fidelity approval. The scan can still review stocks.")
     st.subheader("Model assignments")
@@ -75,7 +70,16 @@ if page == "Settings":
                 store.set_setting("model_config", new_models)
                 st.success("Model assignments saved locally.")
                 model_config = new_models
-    st.caption("Enter current provider rates to estimate API costs. Leave rates at $0 to show cost as unpriced rather than $0.")
+    st.subheader("Automatic model cost estimates")
+    st.caption("Standard public list rates are looked up automatically and refreshed daily. Estimates may differ from your invoice due to negotiated discounts, cached tokens, or provider billing adjustments. Unknown models stay unpriced.")
+    shown_prices = cached_model_prices(model_config)
+    for role, label in [("analyst", "Analyst"), ("critic", "Risk critic"), ("retrospective", "Retrospective")]:
+        price = shown_prices[role]
+        if price["known"]:
+            stale_note = " · stale cached rates" if price["stale"] else ""
+            st.write(f"**{label}:** ${price['input_cost_per_million']:.4f} input / ${price['output_cost_per_million']:.4f} output per 1M tokens · retrieved {price['updated_at']}{stale_note}")
+        else:
+            st.write(f"**{label}:** no public price found for {price['provider']}/{price['model']}")
     test_role = st.selectbox("Model role to test", ["analyst", "critic", "retrospective"])
     if st.button("Test configured model connection"):
         try:
@@ -102,9 +106,15 @@ elif page == "Dashboard":
     st.caption("Tax adjustments are manual entries. For Roth IRA trades, the app does not estimate account distribution taxes.")
     t = telemetry_metrics(store.telemetry())
     st.subheader("Agent telemetry")
+    st.caption("Model spend uses public list prices and is an estimate, not an invoice total.")
     cols = st.columns(5)
     cols[0].metric("Agent calls", t["agent_calls"])
-    cols[1].metric("Estimated model cost", f"${t['estimated_model_cost']:.4f}" if t["estimated_model_cost"] is not None else "Unpriced")
+    cost_display = f"${t['estimated_model_cost']:.4f}" if t["estimated_model_cost"] is not None else ("No calls" if not t["agent_calls"] else "Incomplete")
+    cols[1].metric("Estimated model cost", cost_display)
+    if t["unpriced_calls"]:
+        st.caption(f"{t['unpriced_calls']} agent call(s) lack a catalog price; no complete cost total is shown.")
+    if t["stale_pricing_calls"]:
+        st.caption(f"{t['stale_pricing_calls']} agent call(s) used a stale cached model price.")
     cols[2].metric("Input tokens", t["input_tokens"])
     cols[3].metric("Output tokens", t["output_tokens"])
     cols[4].metric("Mean latency", f"{t['average_latency_ms']:.0f} ms")
@@ -132,19 +142,15 @@ elif page == "Weekly research":
     st.header("Sunday research run")
     risk_cap = float(store.get_setting("risk_cap", cfg.default_risk_cap))
     approval = store.get_setting("option_approval", cfg.option_approval)
-    symbols = [s.strip().upper() for s in store.get_setting("watchlist", ",".join(cfg.symbols)).split(",") if s.strip()]
     st.write(f"Risk cap: **${risk_cap:,.2f}** · Options approval configured: **{approval}**")
-    st.write("The initial scan is a watchlist scan. Verify option approval in Fidelity before considering any options idea.")
+    st.write("The scanner rotates through active, tradable NYSE, NASDAQ, and AMEX common stocks and ranks liquid trend-continuation setups. You do not need to maintain a ticker watchlist. Verify option approval in Fidelity before considering any options idea.")
     if st.button("Run weekly scan and analysis", type="primary"):
         with st.spinner("Loading Alpaca bars and asking the configured model..."):
             try:
                 model_config = store.get_setting("model_config", DEFAULT_ROLE_MODELS)
-                result = run_weekly(risk_cap, symbols, cfg,
-                                    {key: float(store.get_setting(key, 0)) for key in [
-                                        "openai_input_cost_per_million", "openai_output_cost_per_million",
-                                        "anthropic_input_cost_per_million", "anthropic_output_cost_per_million",
-                                        "google_input_cost_per_million", "google_output_cost_per_million"]}, approval,
-                                    model_config)
+                model_pricing = cached_model_prices(model_config)
+                result = run_weekly(risk_cap, settings=cfg, model_pricing=model_pricing,
+                                    option_approval=approval, model_config=model_config)
                 run_id = store.add_run("Draft\n" + result.get("candidate", "") + "\n\nCritique\n" + result.get("review", ""),
                                        transcript=result.get("transcript", []))
                 for item in result.get("telemetry", []):
@@ -256,12 +262,9 @@ elif page == "Retrospective":
     st.write("Uses saved transcripts, human feedback, and telemetry to draft a reviewable improvement proposal. It does not edit files or apply changes.")
     if st.button("Draft improvement proposal", type="primary"):
         try:
-            rates = {key: float(store.get_setting(key, 0)) for key in [
-                "openai_input_cost_per_million", "openai_output_cost_per_million",
-                "anthropic_input_cost_per_million", "anthropic_output_cost_per_million",
-                "google_input_cost_per_million", "google_output_cost_per_million"]}
             model_config = store.get_setting("model_config", DEFAULT_ROLE_MODELS)
-            proposal, usage = propose_improvement(store.runs(), store.telemetry(), cfg, rates, model_config)
+            model_pricing = cached_model_prices(model_config)
+            proposal, usage = propose_improvement(store.runs(), store.telemetry(), cfg, model_pricing, model_config)
             store.add_telemetry(**usage)
             proposal_id = store.add_improvement_proposal(proposal)
             st.session_state["proposal_id"] = proposal_id

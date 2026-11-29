@@ -19,14 +19,15 @@ Build a local, human-reviewed weekly research service for U.S. stock swing trade
 
 ## Weekly workflow
 
-1. On Sunday, use the configured local scheduler to load the current risk cap, watchlist, option approval setting, and model/API cost rates.
-2. Fetch daily stock bars for the configured U.S. ticker watchlist from Alpaca.
-3. Ask a configured analyst model for a research draft, then ask a configured critic model to inspect it for missing evidence, risk, option permissions, and costs.
-4. Save draft, critique, and available token/latency/cost telemetry in a local SQLite database.
-5. Store the analyst and critic prompts, responses, model identities, token counts, and latency as inspectable per-run transcripts.
-6. The user reviews a run transcript in the UI and marks it `acceptable` or `needs improvement`, optionally adding a category and notes.
-7. The user manually decides whether to place any trade in Fidelity, then records trade size, entry/exit, deployed capital, fees, slippage, and optional tax adjustment.
-8. A retrospective model uses prior transcripts, human feedback, and telemetry to draft small code, prompt, or skill changes. The user marks proposals applied or declined and applies code manually.
+1. On Sunday, use the configured local scheduler to load the current risk cap, option approval setting, agent model selections, and automatically cataloged model prices.
+2. Load Alpaca's active tradable U.S. exchange-listed universe, filter OTC and likely non-common instruments using exchange/name heuristics, rotate through up to 250 symbols each ISO week, and fetch their recent daily bars.
+3. Apply the deterministic liquidity and trend-continuation screen. Share only the top 12 passing setups with the analyst; abstain when none pass.
+4. Ask a configured analyst model for a research draft, then ask a configured critic model to inspect it for missing evidence, risk, option permissions, and costs.
+5. Save draft, critique, and available token/latency/cost telemetry in a local SQLite database.
+6. Store the analyst and critic prompts, responses, model identities, token counts, latency, and public pricing-catalog provenance as inspectable per-run transcripts/telemetry.
+7. The user reviews a run transcript in the UI and marks it `acceptable` or `needs improvement`, optionally adding a category and notes.
+8. The user manually decides whether to place any trade in Fidelity, then records trade size, entry/exit, deployed capital, fees, slippage, and optional tax adjustment.
+9. A retrospective model uses prior transcripts, human feedback, and telemetry to draft small code, prompt, or skill changes. The user marks proposals applied or declined and applies code manually.
 
 ## Model-provider design
 
@@ -34,16 +35,18 @@ Build a local, human-reviewed weekly research service for U.S. stock swing trade
 - Provider and model ID for each role are configured in the local Settings UI and saved in SQLite; `.env` contains API keys only.
 - Roles can use separate LangChain providers and model names. Supported adapters currently: OpenAI, Anthropic, and Google Gemini.
 - Credentials come from environment variables; secrets must never be stored in source control or the SQLite journal.
-- Calls should report provider, model, input/output token counts when available, latency, and estimated cost when rates are configured.
+- Calls should report provider, model, input/output token counts when available, latency, and estimated cost using a daily refreshed public model-price catalog.
+- Pricing lookup uses the LiteLLM community-maintained [model price catalog](https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json), stored in a local cache with its fetch time. Stale cached prices are marked; unavailable/unlisted models remain unpriced. Estimates represent public standard token rates, not provider invoice truth.
 - Model output is untrusted research text. Deterministic code owns settings, calculations, and permission gates.
 
 ## Risk and trading boundaries
 
 - `X` is a maximum planned loss setting, not a promised maximum realized loss. Gaps, fills, liquidity, and execution can exceed planned loss.
-- No broker connection, order placement, margin, uncovered options, or short stock is in scope for the initial prototype.
+- No Fidelity broker connection, order placement, margin, uncovered options, or short stock is in scope for the initial prototype. Alpaca's authenticated read-only asset listing is used to discover the research universe.
 - The only candidate option strategies in the initial allowlist are long calls, long puts, and defined-risk debit spreads, subject to explicitly configured account approval.
 - Current prototype does **not** fetch option chains, validate contract liquidity/quotes, or create a verified Fidelity order ticket. Until those capabilities exist, it is not an options recommendation or order-instruction system.
-- Current stock scanning is watchlist-based, not a scan of every U.S. listed stock.
+- The scanner rotates through up to 250 stocks per ISO week from Alpaca's active/tradable NYSE, NASDAQ, and AMEX universe. It excludes likely funds/ETFs and other non-common instruments by listing metadata/name filters. It requires $5 minimum price, $5M average daily dollar volume, price above 20/50-day averages, a rising 50-day average, 0–20% 20-day return, and price within 8% of the 20-day high. The screen ranks momentum tempered by volatility and provides the analyst at most 12 candidates.
+- Screening uses price and volume, not fundamentals or valuation. It may surface a widely followed stock when its setup qualifies and cannot determine whether the stock is fairly priced.
 - The system must abstain when required data or risk inputs are missing rather than fabricate a trade.
 - Fidelity approval and the exact order ticket must be checked by the user before any transaction.
 
@@ -60,7 +63,7 @@ Primary trading KPIs:
 Agent/operating telemetry:
 
 - Agent calls and provider/model identity.
-- Input/output tokens, latency, and estimated model cost when usage/rates are known.
+- Input/output tokens, latency, public-list-rate estimated model cost, pricing source/date, and the number of unpriced calls. Do not show a complete spend total if any call in the measured set is unpriced.
 - Skill usage field reserved for future tool/skill instrumentation.
 
 Roth IRA distribution tax treatment is not inferred from trading P/L. Tax adjustments are manual and separate from broker fees/slippage.
@@ -73,9 +76,9 @@ Roth IRA distribution tax treatment is not inferred from trading P/L. Tax adjust
 
 ## Current implementation
 
-Implemented: Streamlit dashboard/settings/journal, UI-managed per-role provider/model selection, SQLite persistence, watchlist daily-bar scan, LangGraph analyst/critic workflow, inspectable per-run prompts/responses and telemetry, run feedback with a lower-is-better correction-rate KPI, local Sunday 09:00 scheduler, manual cost-rate settings, basic stock/long-option/debit-spread risk calculators, and saved retrospective proposals with applied/declined tracking.
+Implemented: Streamlit dashboard/settings/journal, UI-managed per-role provider/model selection, SQLite persistence, rotating broad-universe Alpaca scan with a deterministic trend-continuation screen, LangGraph analyst/critic workflow, inspectable per-run prompts/responses and telemetry, run feedback with a lower-is-better correction-rate KPI, local Sunday 09:00 scheduler, daily refreshed public model-price catalog lookup and local cache (no manual token-rate entry), basic stock/long-option/debit-spread risk calculators, and saved retrospective proposals with applied/declined tracking.
 
-Not yet implemented: broad-market universe discovery, option-chain collection and contract selection, deterministic validation of a candidate's exact size against `X`, exact Fidelity order ticket instructions, transcript-level tool/skill traces, automatic code/test generation or application of improvements, application packaging/autostart, and provider-specific live tests beyond the tested configuration.
+Not yet implemented: point-in-time historical universe reconstruction/backtesting, sector/fundamental valuation data, option-chain collection and contract selection, deterministic validation of a candidate's exact size against `X`, exact Fidelity order ticket instructions, transcript-level tool/skill traces, automatic code/test generation or application of improvements, application packaging/autostart, and provider-specific live tests beyond the tested configuration.
 
 ## Acceptance criteria for the next milestones
 
@@ -88,7 +91,7 @@ Not yet implemented: broad-market universe discovery, option-chain collection an
 
 ### Milestone B — actionable research
 
-- Use a documented, licensed U.S. stock universe with freshness and liquidity controls.
+- Use a documented, licensed U.S. stock universe with freshness and liquidity controls; periodically audit name-based instrument filters and sample rotation for omissions/skews.
 - Fetch and timestamp option contracts/quotes from an authorized data source.
 - Deterministically calculate quantity and maximum planned loss including estimated costs; reject candidates that exceed `X` or lack a valid stop/debit definition.
 - Render a human-readable Fidelity ticket checklist with symbol, contract, expiration, strikes, action, quantity, order type, limit price assumptions, and maximum planned loss, each traceable to data sources and timestamps.

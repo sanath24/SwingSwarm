@@ -10,7 +10,8 @@ def test_scheduler_run_once_persists_result_and_agent_telemetry(monkeypatch, tmp
 
     cfg = Settings(_env_file=None, db_path=tmp_path / "runs.sqlite3")
     monkeypatch.setattr(scheduler, "get_settings", lambda: cfg)
-    monkeypatch.setattr(scheduler, "run_weekly", lambda *args: {"candidate": "draft", "review": "critique", "telemetry": [
+    monkeypatch.setattr(scheduler, "prices_for_roles", lambda config: {})
+    monkeypatch.setattr(scheduler, "run_weekly", lambda *args, **kwargs: {"candidate": "draft", "review": "critique", "telemetry": [
         {"agent": "analyst", "provider": "test", "model": "m", "input_tokens": 1, "output_tokens": 2,
          "latency_ms": 3, "estimated_cost": 0.01}]})
     scheduler.run_once()
@@ -24,7 +25,8 @@ def test_scheduler_run_once_saves_failure(monkeypatch, tmp_path: Path):
 
     cfg = Settings(_env_file=None, db_path=tmp_path / "failed.sqlite3")
     monkeypatch.setattr(scheduler, "get_settings", lambda: cfg)
-    monkeypatch.setattr(scheduler, "run_weekly", lambda *args: (_ for _ in ()).throw(RuntimeError("provider failed")))
+    monkeypatch.setattr(scheduler, "prices_for_roles", lambda config: {})
+    monkeypatch.setattr(scheduler, "run_weekly", lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("provider failed")))
     scheduler.run_once()
     assert "FAILED" in Store(cfg.db_path).runs()[0]["result"]
 
