@@ -9,6 +9,7 @@ from apscheduler.schedulers.blocking import BlockingScheduler
 from .config import get_settings
 from .models import DEFAULT_ROLE_MODELS
 from .pricing import prices_for_roles
+from .risk import DEFAULT_EXECUTION_COST_ALLOWANCE
 from .store import Store
 from .workflow import run_weekly
 
@@ -21,9 +22,11 @@ def run_once():
     risk_cap = float(store.get_setting("risk_cap", cfg.default_risk_cap))
     approval = store.get_setting("option_approval", cfg.option_approval)
     model_config = store.get_setting("model_config", DEFAULT_ROLE_MODELS)
+    cost_allowance = float(store.get_setting("execution_cost_allowance", DEFAULT_EXECUTION_COST_ALLOWANCE))
     try:
         result = run_weekly(risk_cap, settings=cfg, model_pricing=prices_for_roles(model_config),
-                            option_approval=approval, model_config=model_config)
+                            option_approval=approval, model_config=model_config,
+                            execution_cost_allowance=cost_allowance)
         run_id = store.add_run("Draft\n" + result.get("candidate", "") + "\n\nCritique\n" + result.get("review", ""),
                                transcript=result.get("transcript", []))
         for item in result.get("telemetry", []):

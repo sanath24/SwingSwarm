@@ -14,7 +14,8 @@ class FakeModel:
 
     def invoke(self, prompt):
         self.calls.append((self.role, prompt))
-        content = '{"candidate_symbol":"AAPL","rationale":"best available","confidence":"medium"}' if self.role == "analyst" else "critic response"
+        content = ('{"candidate_symbol":"AAPL","instrument":"shares","stop_price":95,'
+                   '"rationale":"best available","confidence":"medium"}') if self.role == "analyst" else "critic response"
         return SimpleNamespace(content=content, usage_metadata={"input_tokens": 100, "output_tokens": 20})
 
 
@@ -36,6 +37,10 @@ def test_weekly_graph_runs_scan_analyst_and_critic_and_tracks_cost(monkeypatch):
                                           "output_cost_per_million": 4, "source": "catalog", "updated_at": "today"}}})
     assert result["selected_symbol"] == "AAPL"
     assert "AAPL" in result["candidate"]
+    assert result["position_plan"]["status"] == "within_cap"
+    assert result["position_plan"]["quantity_shares"] == 4
+    assert result["position_plan"]["planned_stop_loss_with_reserve_usd"] == 21
+    assert result["position_plan"]["entry_reference_price"] == 100
     assert result["review"] == "critic response"
     assert len(result["telemetry"]) == 2
     assert [item["agent"] for item in result["transcript"]] == ["analyst", "risk_critic"]
@@ -47,8 +52,9 @@ def test_weekly_graph_runs_scan_analyst_and_critic_and_tracks_cost(monkeypatch):
     assert result["telemetry"][0]["pricing_source"] == "catalog"
     assert "trend-continuation" in calls[0][1]
     assert "do not return null" in calls[0][1]
-    assert "If none, recommend shares only" in calls[0][1]
+    assert "Options cannot be sized" in calls[0][1]
     assert "Risk cap USD: 25" in calls[0][1]
+    assert "Round-trip fees/slippage reserve USD: 1.0" in calls[0][1]
 
 
 def test_weekly_workflow_cannot_select_a_candidate_without_market_data(monkeypatch):
@@ -83,7 +89,20 @@ def test_weekly_workflow_assigns_ranked_fallback_when_agent_returns_null(monkeyp
     assert result["selected_symbol"] == "ABC"
     assert "forced research fallback" in result["candidate"]
     assert result["transcript"][0]["system_fallback"]
+    assert result["position_plan"]["status"] == "not_validated"
     assert result["review"] == "critic response"
+
+
+def test_share_plan_validator_rejects_missing_options_bad_prices_and_oversized_risk():
+    from swing_swarm.workflow import _validate_share_plan
+
+    shares = {"candidate_symbol": "ABC", "instrument": "shares", "stop_price": 9}
+    assert _validate_share_plan(shares, "ABC", False, 10, "close-date", 5, 1)["quantity_shares"] == 4
+    assert _validate_share_plan(shares, "ABC", False, 10, "close-date", 1, 1)["status"] == "not_validated"
+    assert _validate_share_plan({**shares, "stop_price": 10}, "ABC", False, 10, "date", 5, 0)["status"] == "not_validated"
+    assert _validate_share_plan({**shares, "instrument": "long_call"}, "ABC", False, 10, "date", 5, 0)["status"] == "not_validated"
+    assert _validate_share_plan({"candidate_symbol": "ABC"}, "ABC", False, 10, "date", 5, 0)["status"] == "not_validated"
+    assert _validate_share_plan(shares, "ABC", True, 10, "date", 5, 0)["status"] == "not_validated"
 
 
 def test_weekly_graph_surfaces_data_loader_errors():

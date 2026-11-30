@@ -1,6 +1,8 @@
 from dataclasses import dataclass
 from typing import Literal
 
+DEFAULT_EXECUTION_COST_ALLOWANCE = 1.0
+
 
 @dataclass(frozen=True)
 class RiskResult:

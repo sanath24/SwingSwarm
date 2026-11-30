@@ -5,7 +5,7 @@ import streamlit as st
 from swing_swarm.config import get_settings
 from swing_swarm.improvements import propose_improvement
 from swing_swarm.metrics import feedback_metrics, feedback_trend, telemetry_metrics, trade_metrics
-from swing_swarm.risk import option_position, option_strategy_allowed, share_position
+from swing_swarm.risk import DEFAULT_EXECUTION_COST_ALLOWANCE, option_position, option_strategy_allowed, share_position
 from swing_swarm.store import Store
 from swing_swarm.workflow import run_weekly
 from swing_swarm.models import DEFAULT_ROLE_MODELS, model_identity
@@ -39,17 +39,22 @@ with st.sidebar:
 if page == "Settings":
     st.header("Risk and account settings")
     risk_default = store.get_setting("risk_cap", cfg.default_risk_cap)
+    cost_allowance_default = store.get_setting("execution_cost_allowance", DEFAULT_EXECUTION_COST_ALLOWANCE)
     approval_default = store.get_setting("option_approval", cfg.option_approval)
     with st.form("settings"):
         risk_cap = st.number_input("Maximum planned loss per trade (USD)", min_value=1.0, value=float(risk_default), step=5.0)
+        cost_allowance = st.number_input("Round-trip fees and slippage reserve (USD)", min_value=0.0,
+                                         value=float(cost_allowance_default), step=0.5,
+                                         help="Reserved inside X when share quantity is calculated. This estimate is adjustable; actual fees and slippage can differ.")
         approval = st.selectbox("Fidelity options approval", ["none", "covered_calls", "long_options", "defined_risk_spreads"],
                                 index=["none", "covered_calls", "long_options", "defined_risk_spreads"].index(approval_default))
         submitted = st.form_submit_button("Save settings")
         if submitted:
             store.set_setting("risk_cap", risk_cap)
+            store.set_setting("execution_cost_allowance", cost_allowance)
             store.set_setting("option_approval", approval)
             st.success("Saved locally.")
-    st.info("Leave option approval at none until you confirm your actual Fidelity approval. The scan can still review stocks.")
+    st.info("Leave option approval at none until you confirm your actual Fidelity approval. The scan sizes shares only; option contracts are not validated without option-chain quotes.")
     st.subheader("Model assignments")
     st.caption("Choose a provider and model for each agent here. API keys stay in your local .env file.")
     current_models = store.get_setting("model_config", DEFAULT_ROLE_MODELS)
@@ -150,7 +155,9 @@ elif page == "Weekly research":
                 model_config = store.get_setting("model_config", DEFAULT_ROLE_MODELS)
                 model_pricing = cached_model_prices(model_config)
                 result = run_weekly(risk_cap, settings=cfg, model_pricing=model_pricing,
-                                    option_approval=approval, model_config=model_config)
+                                    option_approval=approval, model_config=model_config,
+                                    execution_cost_allowance=float(store.get_setting(
+                                        "execution_cost_allowance", DEFAULT_EXECUTION_COST_ALLOWANCE)))
                 run_id = store.add_run("Draft\n" + result.get("candidate", "") + "\n\nCritique\n" + result.get("review", ""),
                                        transcript=result.get("transcript", []))
                 for item in result.get("telemetry", []):
@@ -160,6 +167,16 @@ elif page == "Weekly research":
                 st.error(f"Research run stopped: {exc}")
     result = st.session_state.get("last_research")
     if result:
+        plan = result.get("position_plan", {})
+        if plan.get("status") == "within_cap":
+            st.success(f"Deterministically sized: {plan['quantity_shares']} shares using ${plan['entry_reference_price']:.2f} "
+                       f"as the entry reference ({plan['market_data_as_of']}), "
+                       f"stop ${plan['stop_price']:.2f}; notional ${plan['notional_usd']:.2f}; "
+                       f"planned stop loss ${plan['planned_stop_loss_with_reserve_usd']:.2f} "
+                       f"including a ${plan['round_trip_cost_allowance_usd']:.2f} reserve (cap ${plan['risk_cap_usd']:.2f}).")
+        elif plan:
+            st.warning(f"No share size validated against X: {plan.get('reason', 'missing or unsupported entry/stop data')}")
+        st.caption("Sizing assumes the entry and stop prices in the analyst draft and the configured cost reserve. A stop is a trigger, not a guaranteed fill price; gaps, fees, and slippage can make realized loss exceed X.")
         st.subheader("Candidate draft")
         st.write(result.get("candidate", ""))
         st.subheader("Independent critique")
